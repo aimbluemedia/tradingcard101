@@ -9,7 +9,7 @@ use TradingCard101\Auth;
 Auth::requireMember();
 Auth::refresh($pdo);
 
-// Free members get a preview (latest alert, top 3); Pro sees every alert.
+// Free members get a preview (recent alerts, top 3 each); Pro sees everything.
 $AH_AREA = 'member';
 $AH_FULL = Auth::isPro();
 

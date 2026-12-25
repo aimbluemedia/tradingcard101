@@ -152,6 +152,91 @@ function ai_config(array $fileCfg): array
 }
 
 /**
+ * Build the Kit (ConvertKit) config, preferring values saved in the admin
+ * Settings page and falling back to config.php. With no API key anywhere the
+ * integration stays off and deal alerts behave exactly as before.
+ */
+function kit_config(?array $fileCfg = null): array
+{
+    // No argument means the cron path (DealAlerts), which has no $config in
+    // scope. Fall back to the global so a key set ONLY in config.php still
+    // works there -- otherwise the file route would silently do nothing.
+    if ($fileCfg === null) {
+        global $config;
+        $fileCfg = (array) ($config['kit'] ?? []);
+    }
+
+    return [
+        'enabled'            => (string) setting('kit_enabled', !empty($fileCfg['enabled']) ? '1' : '0') === '1',
+        'api_key'            => setting('kit_api_key', (string)($fileCfg['api_key'] ?? '')),
+        'endpoint'           => setting('kit_endpoint', (string)($fileCfg['endpoint'] ?? '')),
+        'subject'            => (string) setting('kit_subject', (string)($fileCfg['subject'] ?? '')),
+        'tag_id'             => (int) (setting('kit_tag_id', (string)($fileCfg['tag_id'] ?? '0')) ?: 0),
+        'template_id'        => (int) (setting('kit_template_id', (string)($fileCfg['template_id'] ?? '0')) ?: 0),
+        'from_email'         => (string) setting('kit_from_email', (string)($fileCfg['from_email'] ?? '')),
+        'public'             => (string) setting('kit_public', '0') === '1',
+        // Broadcasts go to the whole list, so eBay links are replaced with a
+        // login by default. The members' own alert page always keeps the real
+        // links -- this only affects what Kit sends out.
+        'gate_links'         => (string) setting('kit_gate_links', '1') === '1',
+        'append_unsubscribe' => (string) setting('kit_append_unsubscribe', '1') === '1',
+        // 0 = leave it as a draft for a human to send. Anything above 0
+        // schedules the broadcast that many minutes out, which DOES mail the list.
+        'send_after_minutes' => max(0, (int) (setting('kit_send_after_minutes', '0') ?: 0)),
+    ];
+}
+
+/**
+ * SQL condition for "this listing has not ended yet".
+ *
+ * Boards filtered only on is_deal keep ended auctions for ever, and because
+ * they sort by biggest discount, a dead listing priced at a cent sorts to the
+ * very top -- so the first thing a member saw was an expired auction with a
+ * live "Bid on eBay" button.
+ *
+ * end_time is written in UTC (EbayClient::toMysqlDate), so this compares
+ * against UTC_TIMESTAMP(). NOW() follows the MySQL server's own timezone and
+ * would be hours out either way.
+ *
+ * A NULL end_time means eBay gave us none; those are kept rather than hidden,
+ * since knowing less about a listing is not a reason to assume it is dead.
+ */
+function sql_still_live(string $table = 'l'): string
+{
+    return "({$table}.end_time IS NULL OR {$table}.end_time > UTC_TIMESTAMP())";
+}
+
+/**
+ * Strip eBay Partner Network tracking from a URL.
+ *
+ * ePN's terms do not allow affiliate links in email, so every e-mail renderer
+ * runs its links through this. Web pages keep using epn_link() -- the members
+ * area is exactly where the affiliate links belong.
+ *
+ * Defensive on purpose: alert payloads recorded before this change already
+ * hold affiliate-wrapped URLs, so stripping at render time fixes the history
+ * as well as anything new.
+ */
+function ebay_plain_link(string $url): string
+{
+    $url = trim($url);
+    if ($url === '' || !str_contains($url, 'ebay.')) {
+        return $url;
+    }
+    $parts = parse_url($url);
+    if ($parts === false || empty($parts['query'])) {
+        return $url;
+    }
+    parse_str($parts['query'], $q);
+    foreach (['mkcid', 'mkrid', 'siteid', 'campid', 'toolid', 'mkevt', 'customid', 'customId'] as $k) {
+        unset($q[$k]);
+    }
+    $base = ($parts['scheme'] ?? 'https') . '://' . ($parts['host'] ?? '') . ($parts['path'] ?? '');
+    $qs   = http_build_query($q);
+    return $base . ($qs !== '' ? '?' . $qs : '') . (isset($parts['fragment']) ? '#' . $parts['fragment'] : '');
+}
+
+/**
  * Wrap an eBay URL with eBay Partner Network affiliate tracking, using the
  * Campaign ID / Custom ID saved in admin Settings. Works for any eBay item or
  * search URL — no API call required (this is EPN's standard link format).

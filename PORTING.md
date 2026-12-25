@@ -107,3 +107,27 @@ titles**. These were found and rewritten by hand:
 
 Nothing here has been run against a live database, a real eBay key or a real
 Anthropic key.
+
+## Ported from SportCard101 (December 2026)
+
+Email verification, the Kit (ConvertKit) integration, mailing-list sync, the
+free/Pro changes and two data-quality fixes were brought over from
+SportCard101 following its TradingCard101 port guide.
+
+- **Signup now needs a confirmed email.** New members get a link and cannot
+  log in until they click it (`verify.php`). Members who already existed are
+  marked confirmed automatically the first time the new columns are added, so
+  nobody is locked out. The superadmin is never blocked.
+- **Kit.** Put the V4 API key in Superadmin → Settings, press **Find my Kit
+  tag IDs**, and copy the number next to `tradingcard101` into the tag ID
+  field. Broadcasts are drafts unless "Auto-send after (minutes)" is above 0.
+  Members are pushed to Kit when they confirm their email, not at signup.
+- **Pause needs the tag ID.** Pausing removes a member from the tag the
+  broadcast targets. With no tag ID the broadcast goes to the whole list, so
+  pause is switched off rather than faked. Unsubscribe is permanent at Kit.
+- **No affiliate links in email.** Alert emails and Kit broadcasts use plain
+  eBay links (broadcasts go further and replace them with "Log in to view").
+  The web pages still carry the affiliate links.
+- Differences from SportCard101: TradingCard101's own alert-history format is
+  kept (the "Send to Kit" button rebuilds the email from it), and the manual
+  "Send to Kit" buttons work with automatic sending off.
