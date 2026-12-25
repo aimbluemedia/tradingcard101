@@ -46,6 +46,12 @@ final class DealAlerts
         // Keep a copy so members can browse past alert emails.
         self::logEmail($pdo, $matches);
 
+        // Push the same picks to Kit as a broadcast. Deliberately last and
+        // deliberately swallowed: the alert email has already gone out, so a
+        // Kit outage must not stop these auctions being marked notified --
+        // that would re-send the same email every 30 minutes.
+        self::toKit($matches);
+
         $mark = $pdo->prepare('UPDATE listings SET notified = 1 WHERE id = ?');
         foreach ($matches as $m) {
             $mark->execute([(int)$m['id']]);
@@ -373,6 +379,97 @@ final class DealAlerts
         return $rows;
     }
 
+    /**
+     * One logged alert by id, as display rows ready for Kit::broadcast().
+     * Used by the admin "Send to Kit" button.
+     *
+     * @return array{id:int,sent_at:string,match_count:int,items:array}|null
+     */
+    public static function emailById(PDO $pdo, int $id): ?array
+    {
+        try {
+            self::ensureLogTable($pdo);
+            $st = $pdo->prepare('SELECT id, sent_at, match_count, matches FROM alert_emails WHERE id = ?');
+            $st->execute([$id]);
+            $r = $st->fetch();
+        } catch (\Throwable $e) {
+            return null;
+        }
+        if (!$r) {
+            return null;
+        }
+        $snap = json_decode((string) $r['matches'], true);
+        return [
+            'id'          => (int) $r['id'],
+            'sent_at'     => (string) $r['sent_at'],
+            'match_count' => (int) $r['match_count'],
+            'items'       => is_array($snap) ? array_map([self::class, 'displayFromSnapshot'], $snap) : [],
+        ];
+    }
+
+    /**
+     * Turn one logged auction (see logEmail) back into display fields. Time
+     * left is measured from now, so a re-sent alert never claims an ended
+     * auction is still running.
+     */
+    public static function displayFromSnapshot(array $s): array
+    {
+        $end = (string) ($s['end_time'] ?? '');
+        $hrs = $end !== '' ? \hours_until($end) : null;
+        if ($hrs === null) {
+            $ends = '—';
+        } elseif ($hrs <= 0) {
+            $ends = 'ended';
+        } else {
+            $h = (int) max(0, round($hrs));
+            $ends = $h >= 48 ? '~' . (int) round($h / 24) . ' days' : "~{$h}h";
+        }
+        $comp = null;
+        if (isset($s['median']) && $s['median'] !== null && ($s['under'] ?? null) !== null) {
+            $comp = [
+                'median' => '$' . number_format((float) $s['median'], 2),
+                'count'  => (int) ($s['sales'] ?? 0),
+                'under'  => (int) round((float) $s['under']),
+            ];
+        }
+        return [
+            'card'  => (string) (($s['card'] ?? '') ?: ($s['title'] ?? '')),
+            'price' => '$' . number_format((float) ($s['price'] ?? 0), 2),
+            'bids'  => (int) ($s['bids'] ?? 0),
+            'ends'  => $ends,
+            'url'   => \ebay_plain_link((string) ($s['url'] ?? '')),
+            'comp'  => $comp,
+            'trig'  => implode(', ', (array) ($s['triggers'] ?? [])),
+        ];
+    }
+
+    /**
+     * Hand the alert to Kit, recording the outcome where Settings can show it.
+     * Never throws: the caller is past the point of no return.
+     *
+     * @param array<int,array<string,mixed>> $matches
+     */
+    private static function toKit(array $matches): void
+    {
+        try {
+            $cfg = \kit_config();
+            if (!Kit::enabled($cfg)) {
+                return;
+            }
+            [$ok, $msg] = Kit::broadcast($cfg, array_map([self::class, 'displayFields'], $matches));
+            \set_setting('kit_last_error', $ok ? '' : date('M j, g:ia') . ' — ' . $msg);
+            if ($ok) {
+                \set_setting('kit_last_sent', date('Y-m-d H:i:s'));
+            }
+        } catch (\Throwable $e) {
+            try {
+                \set_setting('kit_last_error', date('M j, g:ia') . ' — ' . $e->getMessage());
+            } catch (\Throwable $ignored) {
+                // Nothing left to do; the alert email already went out.
+            }
+        }
+    }
+
     /** Send the deal digest (HTML with a plain-text fallback). */
     private static function email(string $to, array $matches): bool
     {
@@ -382,7 +479,7 @@ final class DealAlerts
     }
 
     /** Normalise one match into the display fields both email formats use. */
-    private static function displayFields(array $m): array
+    public static function displayFields(array $m): array
     {
         $hrs = (int) max(0, round((float)$m['hours_left']));
         $comp = null;
@@ -398,7 +495,10 @@ final class DealAlerts
             'price' => '$' . number_format((float)$m['price'], 2),
             'bids'  => (int) $m['bid_count'],
             'ends'  => $hrs >= 48 ? '~' . (int) round($hrs / 24) . ' days' : "~{$hrs}h",
-            'url'   => \function_exists('epn_link') ? \epn_link((string)$m['item_url']) : (string)$m['item_url'],
+            // Stored PLAIN. The alert email must not carry affiliate tracking
+            // (ePN forbids it), and the web pages wrap it with epn_link()
+            // themselves, which is where the affiliate links belong.
+            'url'   => (string) $m['item_url'],
             'comp'  => $comp,
             'trig'  => implode(', ', $m['triggers']),
         ];
@@ -419,7 +519,7 @@ final class DealAlerts
                     : "  Comp median {$d['comp']['median']} ({$d['comp']['count']} sales)";
             }
             $lines[] = "  Matched: {$d['trig']}";
-            $lines[] = "  View on eBay: {$d['url']}";
+            $lines[] = '  View on eBay: ' . \ebay_plain_link((string) $d['url']);
             $lines[] = "";
         }
         $lines[] = "— TradingCard101 deal agent";
@@ -429,16 +529,41 @@ final class DealAlerts
     /** Rich HTML digest — inline styles and table layout for email clients. */
     public static function emailHtml(array $matches): string
     {
-        $n    = count($matches);
+        return self::emailHtmlFromDisplay(array_map([self::class, 'displayFields'], $matches));
+    }
+
+    /**
+     * Where a gated "Log in to view" button sends people: the member login,
+     * which bounces them to the member Deal Alerts page once they are in.
+     */
+    public static function gateUrl(): string
+    {
+        $base = rtrim((string) \setting('site_url', 'https://tradingcard101.com'), '/');
+        return $base . '/login.php?next=' . rawurlencode('/member/alerts.php');
+    }
+
+    /**
+     * The renderer, over already-flattened display rows.
+     *
+     * Gated = the list broadcast. Same cards, same figures, but the eBay link
+     * is replaced by a login that lands on the member alerts page. The eBay
+     * URLs are never put in the HTML at all, so forwarding the email does not
+     * leak them.
+     *
+     * @param array<int,array<string,mixed>> $display
+     */
+    public static function emailHtmlFromDisplay(array $display, bool $gated = false): string
+    {
+        $gateUrl = $gated ? self::gateUrl() : '';
+        $n    = count($display);
         $font = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
         $intro = $n === 1
             ? '1 auction matched your alert triggers.'
             : "{$n} auctions matched your alert triggers, best value first.";
-        $preheader = \e($intro . ($matches ? ' Top match: ' . (string)($matches[0]['ai_card'] ?: $matches[0]['title']) : ''));
+        $preheader = \e($intro . ($display ? ' Top match: ' . (string)($display[0]['card'] ?? '') : ''));
 
         $rows = '';
-        foreach ($matches as $m) {
-            $d = self::displayFields($m);
+        foreach ($display as $d) {
             $compLine = '';
             if ($d['comp']) {
                 $compLine = $d['comp']['under'] > 0
@@ -457,9 +582,11 @@ final class DealAlerts
                 . ' &middot; ends in ' . \e($d['ends']) . '</p>'
                 . $compLine
                 . '<p style="margin:8px 0 0;font-size:12px;line-height:1.4;color:#86868b;' . $font . '">Matched: ' . \e($d['trig']) . '</p>'
-                . '<p style="margin:16px 0 0"><a href="' . \e($d['url']) . '" '
+                . '<p style="margin:16px 0 0"><a href="'
+                . \e($gated ? $gateUrl : \ebay_plain_link((string) $d['url'])) . '" '
                 . 'style="display:inline-block;background:#0071e3;color:#ffffff;font-size:13px;font-weight:600;line-height:1;'
-                . 'padding:10px 20px;border-radius:980px;text-decoration:none;' . $font . '">View on eBay</a></p>'
+                . 'padding:10px 20px;border-radius:980px;text-decoration:none;' . $font . '">'
+                . ($gated ? 'Log in to view' : 'View on eBay') . '</a></p>'
                 . '</td></tr>';
         }
 
@@ -475,6 +602,10 @@ final class DealAlerts
             . '</td></tr>'
             . '<tr><td style="padding:14px 28px 22px">'
             . '<p style="margin:0;font-size:14px;line-height:1.5;color:#1d1d1f;' . $font . '">' . \e($intro) . '</p>'
+            . ($gated
+                ? '<p style="margin:10px 0 0;font-size:13px;line-height:1.5;color:#6e6e73;' . $font . '">'
+                  . 'Log in to see the live auctions behind these picks.</p>'
+                : '')
             . '</td></tr>'
             . $rows
             . '</table>'

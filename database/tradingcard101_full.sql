@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS `users` (
   `trial_ends_at` datetime DEFAULT NULL,
   `stripe_customer_id` varchar(64) DEFAULT NULL,
   `stripe_sub_id` varchar(64) DEFAULT NULL,
+  `email_verified_at` datetime DEFAULT NULL,
+  `verify_hash` char(64) DEFAULT NULL,
+  `verify_sent_at` datetime DEFAULT NULL,
+  `email_optout_at` datetime DEFAULT NULL,
+  `email_paused_at` datetime DEFAULT NULL,
+  `kit_synced_at` datetime DEFAULT NULL,
+  `kit_status` varchar(32) DEFAULT NULL,
   `affiliate_code` varchar(16) DEFAULT NULL,
   `referred_by` varchar(16) DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
@@ -392,6 +399,14 @@ CREATE TABLE IF NOT EXISTS `trades` (
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   KEY `idx_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `signup_attempts` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `ip_hash` char(64) NOT NULL,
+  `created_at` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_ip_time` (`ip_hash`,`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------- starter data ----------
