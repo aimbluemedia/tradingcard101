@@ -10,12 +10,14 @@ Auth::requireMember();
 Auth::refresh($pdo);
 $isPro = Auth::isPro();
 
-// Free members see a teaser (top 3); Pro members see the full board.
-$limit = $isPro ? 200 : 3;
+// Free members see a teaser; Pro members see the full board.
+const DEALS_FREE = 9;
+$limit = $isPro ? 200 : DEALS_FREE;
+$live  = sql_still_live('l');   // ended auctions must not sit on the board
 $deals = $pdo->query(
     "SELECT l.*, s.label AS search_label FROM listings l
      JOIN searches s ON s.id = l.search_id
-     WHERE l.is_deal = 1
+     WHERE l.is_deal = 1 AND {$live}
      ORDER BY (l.ai_verdict='BUY') DESC, l.ai_hidden_gem DESC, l.discount_pct DESC, l.last_seen_at DESC
      LIMIT {$limit}"
 )->fetchAll();
@@ -27,7 +29,10 @@ layout_header('AI Deals', 'member');
 
 <?php if (!$isPro): ?>
 <div class="mock-note">
-    🔒 You're seeing a <strong>free preview</strong> (top 3). <a href="/member/account.php">Upgrade to Pro</a> to unlock the full board, alerts, and flip-margin math.
+    <?php /* The real count, not the cap: on a thin board, promising a top 9
+             and showing 2 reads as broken rather than generous. */ ?>
+    🔒 You're seeing a <strong>free preview</strong><?= count($deals) >= DEALS_FREE ? ' (top ' . DEALS_FREE . ')' : '' ?>.
+    <a href="/member/account.php">Upgrade to Pro</a> to unlock the full board, alerts, and flip-margin math.
 </div>
 <?php endif; ?>
 

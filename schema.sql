@@ -22,6 +22,15 @@ CREATE TABLE IF NOT EXISTS users (
     trial_ends_at      DATETIME DEFAULT NULL,
     stripe_customer_id VARCHAR(64) DEFAULT NULL,
     stripe_sub_id      VARCHAR(64) DEFAULT NULL,
+    -- Email verification (members must confirm before they can log in):
+    email_verified_at DATETIME DEFAULT NULL,
+    verify_hash       CHAR(64) DEFAULT NULL,
+    verify_sent_at    DATETIME DEFAULT NULL,
+    -- Mailing list (Kit). The local opt-out is the source of truth:
+    email_optout_at   DATETIME DEFAULT NULL,
+    email_paused_at   DATETIME DEFAULT NULL,
+    kit_synced_at     DATETIME DEFAULT NULL,
+    kit_status        VARCHAR(32) DEFAULT NULL,
     -- Affiliate program:
     affiliate_code VARCHAR(16) DEFAULT NULL,  -- this member's own referral code
     referred_by    VARCHAR(16) DEFAULT NULL,  -- affiliate_code that referred them
@@ -393,4 +402,13 @@ CREATE TABLE IF NOT EXISTS alert_emails (
     matches     MEDIUMTEXT   NOT NULL,          -- JSON snapshot of each auction
     PRIMARY KEY (id),
     KEY idx_sent (sent_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Signup spam throttle (src/SignupGuard.php also creates this on the fly).
+CREATE TABLE IF NOT EXISTS signup_attempts (
+    id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    ip_hash    CHAR(64) NOT NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_ip_time (ip_hash, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

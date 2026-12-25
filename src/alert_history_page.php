@@ -8,17 +8,29 @@ declare(strict_types=1);
  *
  * Included by member/alerts.php and superadmin/alerthistory.php, which set:
  *   $AH_AREA  'member' | 'admin'  (layout + sidebar)
- *   $AH_FULL  bool                (false = free preview: latest email, top 3)
+ *   $AH_FULL  bool                (false = free preview: recent emails, top 3 each)
+ *   $AH_KIT   bool                (admin only: show the "Send to Kit" button)
  */
 
 use TradingCard101\DealAlerts;
 
 $AH_AREA = $AH_AREA ?? 'member';
 $AH_FULL = $AH_FULL ?? false;
+$AH_KIT  = (bool) ($AH_KIT ?? false);
+$AH_KIT_CFG = $AH_KIT ? \kit_config($config['kit'] ?? []) : [];
+// The button needs a KEY, not the automatic switch -- testing the key is what
+// you do before turning the automatic push on.
+$AH_KIT_ON   = $AH_KIT && \TradingCard101\Kit::hasKey($AH_KIT_CFG);
+$AH_KIT_AUTO = $AH_KIT_ON && \TradingCard101\Kit::enabled($AH_KIT_CFG);
 
+// Free members get the most recent alerts, each trimmed to its top auctions.
+// Auctions inside an alert are already ordered best-value-first, so the first
+// few are the best few, not an arbitrary slice.
+const AH_FREE_EMAILS   = 7;
 const AH_PREVIEW_ITEMS = 3;
 
-$emails = DealAlerts::history($pdo, $AH_FULL ? 200 : 1);
+$emails = DealAlerts::history($pdo, $AH_FULL ? 200 : AH_FREE_EMAILS);
+$freeAlerts = count($emails);
 $tz     = new DateTimeZone(date_default_timezone_get());
 $utc    = new DateTimeZone('UTC');
 $today  = (new DateTime('now', $tz))->format('Y-m-d');
@@ -68,8 +80,12 @@ layout_header('Deal Alerts', $AH_AREA);
 
 <?php if (!$AH_FULL): ?>
 <div class="mock-note">
-    🔒 You're seeing a <strong>free preview</strong>: the latest alert, top <?= AH_PREVIEW_ITEMS ?> auctions.
-    <a href="/member/account.php">Upgrade to Pro</a> for every alert and the full history.
+    <?php /* The real count, not the cap: with fewer alerts on record than
+             the cap, promising 7 and showing 2 reads as a broken page. */ ?>
+    🔒 You're seeing a <strong>free preview</strong>: the
+    <?= $freeAlerts === 1 ? 'latest alert' : ($freeAlerts > 1 ? $freeAlerts . ' most recent alerts' : 'most recent alerts') ?>,
+    top <?= AH_PREVIEW_ITEMS ?> auctions each.
+    <a href="/member/account.php">Upgrade to Pro</a> for every auction and the full history.
 </div>
 <?php endif; ?>
 
@@ -97,6 +113,27 @@ layout_header('Deal Alerts', $AH_AREA);
                         <span class="ah-time"><?= e($em['local']->format('g:ia')) ?></span>
                         <span class="ah-count"><?= $n ?> auction<?= $n === 1 ? '' : 's' ?> matched your alert triggers<?= $n > 1 ? ', best value first' : '' ?>.</span>
                     </summary>
+
+                    <?php if ($AH_KIT && $em['matches']): ?>
+                        <form method="post" action="/superadmin/alerthistory.php" class="ah-kit">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="send_kit">
+                            <input type="hidden" name="id" value="<?= (int) $em['id'] ?>">
+                            <button class="btn btn-sm" type="submit"<?= $AH_KIT_ON ? '' : ' disabled' ?>>📣 Send to Kit</button>
+                            <a class="btn btn-sm" href="/superadmin/broadcast.php?id=<?= (int) $em['id'] ?>">👁 Preview broadcast</a>
+                            <span class="ah-kit-note">
+                                <?php if (!$AH_KIT_ON): ?>
+                                    No Kit API key found. Add one in <a href="/superadmin/settings.php">Settings</a>,
+                                    or as <code>'api_key'</code> in the <code>'kit'</code> block of config.php.
+                                <?php elseif (!$AH_KIT_AUTO): ?>
+                                    Creates a draft broadcast. Nothing is emailed to your list.
+                                    <em>Automatic sending is off — set “Send alerts to Kit” to 1 in Settings to push every alert.</em>
+                                <?php else: ?>
+                                    Creates a draft broadcast. Nothing is emailed to your list.
+                                <?php endif; ?>
+                            </span>
+                        </form>
+                    <?php endif; ?>
 
                     <ol class="ah-list">
                         <?php foreach ($items as $m):
