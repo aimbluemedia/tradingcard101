@@ -22,9 +22,15 @@ final class Mailer
     public static function send(string $to, string $subject, string $body, ?string $html = null): bool
     {
         self::$lastError = null;
-        $from     = trim((string) \setting('notify_from', '')) ?: 'alerts@tradingcard101.com';
         $fromName = trim((string) \setting('notify_from_name', '')) ?: 'TradingCard101';
         $host     = trim((string) \setting('smtp_host', ''));
+        // With no "From" set, send as the SMTP mailbox itself. A From that
+        // differs from the account that authenticated (or names a mailbox
+        // that does not exist) is one of the commonest reasons for mail to
+        // land in spam.
+        $smtpUser = trim((string) \setting('smtp_user', ''));
+        $from     = trim((string) \setting('notify_from', ''))
+            ?: ($host !== '' && filter_var($smtpUser, FILTER_VALIDATE_EMAIL) ? $smtpUser : 'alerts@tradingcard101.com');
 
         if ($host === '') {
             return self::viaMail($to, $subject, $body, $html, $from, $fromName);
@@ -73,7 +79,10 @@ final class Mailer
                  . 'Reply-To: ' . $from . "\r\n"
                  . "MIME-Version: 1.0\r\n"
                  . $typeHeaders;
-        $ok = @\mail($to, $subject, $payload, $headers);
+        // -f sets the envelope sender (Return-Path) to the From address, so
+        // SPF checks the domain the reader sees rather than the host's own.
+        $params = preg_match('/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/', $from) ? '-f' . $from : '';
+        $ok = @\mail($to, $subject, $payload, $headers, $params);
         if (!$ok) {
             self::$lastError = 'PHP mail() returned false (host may block it — configure SMTP).';
         }
@@ -138,11 +147,15 @@ final class Mailer
         if (!$ok($read(), 354)) { self::$lastError = 'DATA rejected'; fclose($fp); return false; }
 
         $date  = gmdate('D, d M Y H:i:s') . ' +0000';
-        $msgid = '<' . bin2hex(random_bytes(10)) . '@' . $ehlo . '>';
+        // Message-ID on the sender's own domain, matching From. A mismatched
+        // or bare-host Message-ID is a small spam signal.
+        $msgDomain = substr((string) strrchr($from, '@'), 1) ?: $ehlo;
+        $msgid = '<' . bin2hex(random_bytes(10)) . '@' . $msgDomain . '>';
         [$typeHeaders, $mimeBody] = self::mimeParts($body, $html);
         $headers =
             "Date: {$date}\r\n" .
             'From: ' . self::encHeader($fromName) . " <{$from}>\r\n" .
+            "Reply-To: <{$from}>\r\n" .
             "To: <{$to}>\r\n" .
             'Subject: ' . self::encHeader($subject) . "\r\n" .
             "Message-ID: {$msgid}\r\n" .

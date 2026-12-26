@@ -382,7 +382,7 @@ $healthBad = count(array_filter($health, fn ($h) => $h['state'] === 'fail')); ?>
         <label class="checkbox"><input type="checkbox" name="notify_enabled" value="1" <?= $enabled ? 'checked' : '' ?>> Email alerts turned on</label>
         <div class="row" style="margin-top:8px">
             <div><label>Send alerts to</label><input type="email" name="notify_email" value="<?= e((string)setting('notify_email','')) ?>" placeholder="you@example.com"></div>
-            <div><label>“From” address</label><input name="notify_from" value="<?= e((string)setting('notify_from','')) ?>" placeholder="alerts@tradingcard101.com"></div>
+            <div><label>“From” address</label><input name="notify_from" value="<?= e((string)setting('notify_from','')) ?>" placeholder="blank = your SMTP user, e.g. support@tradingcard101.com"></div>
             <div><label>“From” name</label><input name="notify_from_name" value="<?= e((string)setting('notify_from_name','')) ?>" placeholder="TradingCard101"></div>
         </div>
 
@@ -401,7 +401,7 @@ $healthBad = count(array_filter($health, fn ($h) => $h['state'] === 'fail')); ?>
             </div>
         </div>
         <div class="row">
-            <div><label>SMTP username (full email)</label><input name="smtp_user" value="<?= e((string)setting('smtp_user','')) ?>" placeholder="alerts@tradingcard101.com"></div>
+            <div><label>SMTP username (full email)</label><input name="smtp_user" value="<?= e((string)setting('smtp_user','')) ?>" placeholder="support@tradingcard101.com"></div>
             <div><label>SMTP password</label><input type="password" name="smtp_pass" autocomplete="new-password" placeholder="<?= (string)setting('smtp_pass','')!=='' ? '•••••••• (saved — blank keeps it)' : 'mailbox password' ?>"></div>
         </div>
 
